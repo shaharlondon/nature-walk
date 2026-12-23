@@ -8,10 +8,12 @@ Out: tex/{a,b,c}.png  one atlas per screen (R = ink coverage, G = signed distanc
 import json, os, sys, unicodedata
 import cv2, numpy as np
 from PIL import Image
-from edges import frame, taper
+from edges import BRUSH, frame, taper
+from brush import mass
 
 Image.MAX_IMAGE_PIXELS = None
 HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = f'{HERE}/tex' + ('-ink' if BRUSH else ''); os.makedirs(OUT, exist_ok=True)
 SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/Desktop/דימויים טבע')
 FILES = dict(a='יער ראשון.tif', b='2 יער ראשון.tif', c='3 יער ראשון.tif')
 # the drawn rectangle in each scan, on a 1600 px wide copy: this is what registers the screens
@@ -28,7 +30,7 @@ def load(k):
     s = im.width / 1600
     im = im.crop([int(v * s) for v in BOX[k]]).resize((W, H), Image.LANCZOS)
     x = cv2.GaussianBlur(np.asarray(im, np.float32) / 255, (0, 0), .7)
-    m = np.clip((.55 - x) / .25, 0, 1)
+    m = np.clip((.72 - x) / .5, 0, 1) if BRUSH and k != 'b' else np.clip((.55 - x) / .25, 0, 1)      # the ink version keeps the greys of the dry brush
     n, lab, st, _ = cv2.connectedComponentsWithStats((m > .3).astype('uint8'), connectivity=8)
     m[(st[:, 4] < 6)[lab]] = 0       # scanner dust
     return m
@@ -151,7 +153,7 @@ for i, (n_, (base, ls)) in enumerate(TREES.items(), 1):
     m = B * (full == i)
     if base is None: add('b', 'limb', n_, m, 4.6); continue
     bx = ls[0][-1][0]
-    m = taper(m, np.maximum(base + 10 - YY, 0), 15, 110, rng, 30)           # the foot runs out into the ground
+    m = taper(m, np.maximum(base + 10 - YY, 0), 15, 110, rng, 30, np.True_)           # the foot runs out into the ground
     add('b', 'tree', n_, m, ground_depth(bx, base), base, bx=bx)
 gndB = frame(B0 * (full == 0) * (YY >= gB[None, :] - 2), 60, 420, rng)
 
@@ -174,11 +176,15 @@ def ragged(m, d, amp, s1, s2, ax=1):          # cut with a torn edge instead of 
     return m * np.clip((d + amp * (noise(s1, ax) * .6 + noise(s2, ax) * .5)) / 2 + .5, 0, 1)
 
 
+def painted(m, cx, cy, rx, ry, **k):          # the ink version: the same cut, made of brush strokes
+    return m * mass(m.shape, cx, cy, rx, ry, rng, **k)
+
+
 def ell(cx, cy, rx, ry): return (1 - np.sqrt(((XX - cx) / rx) ** 2 + ((YY - cy) / ry) ** 2)) * min(rx, ry)
 
 
 for j, (cx, cy, rx, ry) in enumerate([(1500,2130,620,190),(900,2430,520,190),(3000,2200,360,230),(3480,2150,420,170),(3050,2560,560,190),(2350,2060,420,230)]):
-    add('b', 'shade', f's{j}', ragged(gndB, ell(cx, cy, rx, ry), 45, 60, 14, 5), 3)
+    add('b', 'shade', f's{j}', painted(gndB, cx, cy, rx, ry, angle=-.1, length=360, width=46, spread=.09) if BRUSH else ragged(gndB, ell(cx, cy, rx, ry), 45, 60, 14, 5), 3)
 
 # ---------------------------------------------------------------- screen a: brush marks (canopy, bark, ground)
 A = frame(load('a'), 60, 420, rng)
@@ -197,14 +203,16 @@ cx_px = np.where(big[l], XX, ce[:, 0][l])
 own = np.abs(cx_px[..., None] - np.array(cols, 'f4')).argmin(-1) if W * H < 2e7 else None
 for j, x in enumerate(cols):
     gy = float(gA[int(min(max(x, 0), W - 1))])
-    add('a', 'bark', f'k{j}', A * (Z == 1) * (own == j), ground_depth(x, gy) * .97, gy, bx=x)
+    trunk = A * (Z == 1) * (own == j)
+    if BRUSH: ys = np.where(trunk.max(1) > .3)[0]; trunk = painted(trunk, x, (ys[0] + ys[-1]) / 2, 175, (ys[-1] - ys[0]) * .56, angle=-1.15, length=190, width=42, spread=.2)
+    add('a', 'bark', f'k{j}', trunk, ground_depth(x, gy) * .97, gy, bx=x)
 can = A * (Z == 0)
 for r, (cy, dep) in enumerate([(120, 5.2), (420, 7.5), (660, 9.5)]):
     for j in range(6):
         cx = (j + .5 + .25 * (r % 2)) * W / 6
-        add('a', 'leaf', f'l{r}{j}', ragged(can, ell(cx, cy, 500, 260) + 40, 60, 70, 22, 2), dep + rng.uniform(-.8, .8))
+        add('a', 'leaf', f'l{r}{j}', painted(can, cx, cy, 520, 280, angle=0, length=230, width=52, bend=-.13, spread=.22) if BRUSH else ragged(can, ell(cx, cy, 500, 260) + 40, 60, 70, 22, 2), dep + rng.uniform(-.8, .8))
 for j, (cx, cy, rx, ry) in enumerate([(1500,2300,900,260),(2600,2050,800,260),(3180,2330,640,300),(900,2560,800,200),(2400,2600,900,190),(640,1960,480,220)]):
-    add('a', 'soil', f'e{j}', ragged(gndA, ell(cx, cy, rx, ry), 60, 60, 12, 7), 3)
+    add('a', 'soil', f'e{j}', painted(gndA, cx, cy, rx, ry, angle=-.15, length=620, width=64, spread=.06, dry=.7) if BRUSH else ragged(gndA, ell(cx, cy, rx, ry), 60, 60, 12, 7), 3)
 
 # ---------------------------------------------------------------- screen c: stippled foliage and bushes
 C = frame(load('c'), 60, 420, rng)
@@ -228,7 +236,7 @@ for r in range(4):
     for j in range(7):
         cx, cy = (j + .5 + .5 * (r % 2) - .15) * W / 6.6, [130, 560, 1000, 1480][r]
         dep = [11, 13.5, 16, 18][r] + rng.uniform(-2.2, 2.2)
-        add('c', 'crown', f'c{r}{j}', ragged(fol, ell(cx, cy, 470, 420) + 60, 80, 90, 20), dep)
+        add('c', 'crown', f'c{r}{j}', painted(fol, cx, cy, 480, 430, angle=-1., length=190, width=50, bend=.06, spread=.4) if BRUSH else ragged(fol, ell(cx, cy, 470, 420) + 60, 80, 90, 20), dep)
 
 # ---------------------------------------------------------------- atlases
 PAD, out = 20, []
@@ -256,6 +264,6 @@ for k in 'abc':
                         uv=[x / AW, y / AH, w / AW, h / AH],
                         f=[round(fx0 / H - W / H / 2, 5), round(.5 - fy0 / H, 5), round((p['w'] + 2 * px) / H, 5), round((p['h'] + 2 * py) / H, 5)],
                         base=round(.5 - p['base'] / H, 5), bx=round(p.get('bx', p['x'] + p['w'] / 2) / H - W / H / 2, 5)))
-    Image.fromarray(at).save(f'{HERE}/tex/{k}.png', optimize=True)
+    Image.fromarray(at).save(f'{OUT}/{k}.png', optimize=True)
     print(k, 'atlas', AW, AH, len(ps), 'pieces')
-json.dump(dict(pieces=out), open(f'{HERE}/tex/scene.json', 'w'))
+json.dump(dict(pieces=out), open(f'{OUT}/scene.json', 'w'))

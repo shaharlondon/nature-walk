@@ -5,10 +5,12 @@ Out: tex/{a,b,c}2.png atlases per ink, tex/scene2.json"""
 import json, os, sys, unicodedata
 import cv2, numpy as np
 from PIL import Image
-from edges import frame, taper
+from edges import BRUSH, frame, taper
+from brush import mass
 
 Image.MAX_IMAGE_PIXELS = None
 HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = f'{HERE}/tex' + ('-ink' if BRUSH else ''); os.makedirs(OUT, exist_ok=True)
 D = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/Desktop')
 SRC = dict(lake=('דימויים טבע', 'אגם נורווגי.tif'), mush=('לוח שנה 2027', 'פטריות.tif'))
 # drawn rectangle on a 1600 px wide copy: x0, y0, x1 (y0 = 0: the sheets register by the paper)
@@ -46,6 +48,7 @@ def noise(s, ax=1):
 
 
 def cell(m, cx, cy, rx, ry, amp=22, s=26, ax=1):
+    if BRUSH: return m * mass(m.shape, cx * K, cy * K, rx * K, ry * K, rng, angle=.35, length=520, width=52, spread=.07, dry=.7)
     d = (1 - np.sqrt(((XX - cx) / rx) ** 2 + ((YY - cy) / ry) ** 2)) * min(rx, ry)
     return m * np.clip((d + amp * (noise(s, ax) * .6 + noise(s / 4, ax) * .5)) / 1.5 + .5, 0, 1)
 
@@ -188,5 +191,5 @@ for k in range(3):
             uv=[x / AW, y / AH, w / AW, h / AH],
             f=[round(float(v), 5) for v in ((p['x'] - q) * u - .72, yc / 1000 - (p['y'] - q) * u, w / p['s'] * u, h / p['s'] * u)],
             base=round((yc - p['base']) / 1000, 5), bx=round(float(p['bx']) / 1000 - .72, 5)))
-    Image.fromarray(at).save(f'{HERE}/tex/{"abc"[k]}2.png'); print('ink', k, AW, AH, [p['kind'] for p in ps])
-json.dump(dict(pieces=out), open(f'{HERE}/tex/scene2.json', 'w'))
+    Image.fromarray(at).save(f'{OUT}/{"abc"[k]}2.png'); print('ink', k, AW, AH, [p['kind'] for p in ps])
+json.dump(dict(pieces=out), open(f'{OUT}/scene2.json', 'w'))
