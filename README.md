@@ -1,11 +1,20 @@
 # Nature Walk – a walkable landscape of ink drawings
 
-Open `forest.html` (one file, works offline). One is inside the landscape at once; there are no scenes to click.
+[![A walk through the forest, the lake, the rain slope and the night](docs/walk.webp)](docs/walk.mp4)
+
+An endless walk through drawings by Shahar London, in black ink and nothing else. Every line on the screen is drawn by code, from strokes traced out of ink drawings and prints; there is no picture inside the page.
+
+| | |
+|---|---|
+| ![The forest](docs/forest.webp) | ![The lake](docs/lake.webp) |
+| ![The slope in the rain](docs/slope.webp) | ![The night, with a falling star](docs/night.webp) |
+
+Open `bw.html` (one file, works offline). One is inside the landscape at once; there are no scenes to click. The [film of the walk](docs/walk.mp4) runs for 28 seconds.
 
 - **Move:** the walk never stops. The cursor only sets the way: to the side turns off to that side, at the very edge one keeps turning, up and down lift and lower the gaze. When the cursor rests or leaves the window one goes on in the same direction. Holding the button walks faster; wheel and arrows / WASD change pace and turn.
-- **Land:** forest, lake and mushroom slope follow each other without end (`phase`, `zone` in `src/main.js`), forward and sideways. The drawings mix at the borders.
+- **Land:** forest, lake and mushroom slope (and, in `bw.html`, the night) follow each other without end (`phase`, `zone` in `src/main.js`), forward and sideways. The drawings mix at the borders.
 - **No paper edges:** `edges.py` thins the strokes out where the sheet, or a cut, ended. No print is shown whole.
-- **Ink:** each drawing prints one colour of combination #135, multiplied on the paper. No lighting.
+- **Ink** (`forest.html`): each drawing prints one colour of combination #135, multiplied on the paper. No lighting.
 - **Wind and shadow:** the shadow is the same drawing laid on the ground, moved by the same wind function, printed with a fourth, darker ink (`SHADE`).
 
 ## Versions
