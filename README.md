@@ -23,3 +23,7 @@ Open `forest.html` (one file, works offline). One is inside the landscape at onc
     npm install && PY=<python with Pillow> ./build.sh
 
 Python needs numpy, pillow, opencv.
+
+### Keeping the black version smooth
+
+The sheet is drawn at 1.5 pixels per point (1.4 on a slow machine) and its edges are hardened in the last pass (`ink`). The ground is two layers, because its two kinds of strokes in one program take five times as long. The hill map is made in strips over 12 frames, ahead of the walk (`renewRelief`). Blades, water strokes and water plants are sent only for what lies in front (`inFront`).

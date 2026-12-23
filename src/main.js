@@ -173,15 +173,19 @@ const rgb = (h) => { const n = parseInt(h.slice(1), 16); return new THREE.Vector
 const tex = (i) => (screens[i] || screens[0]).texture;
 /* Night: the sky and the ground are black, what is drawn on them is white. What stands keeps its own black, and only the light on it
    shows. It is a clean cut, from one frame to the next. */
-const night = { value: 0 };
+const night = { value: 0 }, crisp = { value: 1 };
 const press = new THREE.Scene(), pressCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 press.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
   depthTest: false, depthWrite: false,
-  uniforms: { night, a: { value: tex(0) }, b: { value: tex(1) }, c: { value: tex(2) }, s: { value: tex(3) }, g: { value: tex(4) }, ig: { value: rgb(GROUND) }, on: { value: BRUSH ? 1 : 0 },
+  uniforms: { night, crisp, a: { value: tex(0) }, b: { value: tex(1) }, c: { value: tex(2) }, s: { value: tex(3) }, g: { value: tex(4) }, ig: { value: rgb(GROUND) }, on: { value: BRUSH ? 1 : 0 },
     paper: { value: rgb(PAPER) }, ia: { value: rgb(INKS[0]) }, ib: { value: rgb(INKS[1]) }, ic: { value: rgb(INKS[2]) }, sh: { value: rgb(SHADE) } },
   vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=vec4(position.xy,0.,1.); }',
-  fragmentShader: `${BW ? 'uniform float night;' : ''} varying vec2 v; uniform sampler2D a,b,c,s,g; uniform vec3 paper,ia,ib,ic,sh,ig; uniform float on;
-    void main(){ ${BW ? 'float k=texture(a,v).r; gl_FragColor=vec4(0.,0.,0.,mix(k,1.-k,night)); return;' : ''} vec3 o=paper; o*=mix(vec3(1.),ig,texture(g,v).r*on*(1.-texture(b,v).r)); o*=mix(vec3(1.),ia,texture(a,v).r); o*=mix(vec3(1.),ib,texture(b,v).r); o*=mix(vec3(1.),ic,texture(c,v).r);
+  fragmentShader: `${BW ? `uniform float night, crisp;
+    /* the sheet is drawn on a coarser grid than the screen's; read through a curve and hardened, its edges are as clean as on the fine one */
+    float ink(sampler2D m,vec2 v){ vec2 S=vec2(textureSize(m,0)), p=v*S-.5, i=floor(p), f=p-i, A=f*(-.5+f*(1.-.5*f)), B=1.+f*f*(-2.5+1.5*f), C=f*(.5+f*(2.-1.5*f)), D=f*f*(-.5+.5*f), E=B+C;
+      vec2 x=(i-.5)/S, y=(i+.5+C/E)/S, z=(i+2.5)/S; float k=texture(m,vec2(y.x,x.y)).r*E.x*A.y+texture(m,vec2(x.x,y.y)).r*A.x*E.y+texture(m,y).r*E.x*E.y+texture(m,vec2(z.x,y.y)).r*D.x*E.y+texture(m,vec2(y.x,z.y)).r*E.x*D.y;
+      return clamp((k/(E.x*A.y+A.x*E.y+E.x*E.y+D.x*E.y+E.x*D.y)-.5)*crisp+.5,0.,1.); }` : ''} varying vec2 v; uniform sampler2D a,b,c,s,g; uniform vec3 paper,ia,ib,ic,sh,ig; uniform float on;
+    void main(){ ${BW ? 'float k=ink(a,v); gl_FragColor=vec4(0.,0.,0.,mix(k,1.-k,night)); return;' : ''} vec3 o=paper; o*=mix(vec3(1.),ig,texture(g,v).r*on*(1.-texture(b,v).r)); o*=mix(vec3(1.),ia,texture(a,v).r); o*=mix(vec3(1.),ib,texture(b,v).r); o*=mix(vec3(1.),ic,texture(c,v).r);
       o*=mix(vec3(1.),sh,texture(s,v).r); gl_FragColor=vec4(o,1.); }` })));
 
 async function texture(url) {
@@ -241,6 +245,37 @@ const ATTR = 'attribute vec4 iA,iF,iUV,iC,iD; varying vec2 u; varying float wear
 const UV = 'u=iUV.xy+iUV.zw*vec2(iC.y>0.?uv.x:1.-uv.x,1.-uv.y); wear=iC.x;' + (BRUSH ? ' k=iC.zw;' : '');
 const SUN = new THREE.Vector2(.8, -.6);                   // the way shadows fall
 const land = new THREE.PlaneGeometry(92, 92, 184, 184).rotateX(-Math.PI / 2);
+/* Black version: half-metre cells near the walker, metre cells further off, none out of sight. Where the two meet, the vertex in the
+   middle of a long edge lies on that edge (`seam`), so that no gap opens. */
+function fineLand() {
+  const N = 184, V = N + 1, near = (x, z) => x >= 0 && z >= 0 && x < N && z < N && Math.hypot(x + 1 - N / 2, z + 1 - N / 2) < 28, pos = [], seam = new Float32Array(V * V * 2), idx = [];
+  for (let z = 0; z <= N; z++) for (let x = 0; x <= N; x++) pos.push((x - N / 2) / 2, 0, (z - N / 2) / 2);
+  const at = (x, z) => z * V + x, quad = (x, z, k) => idx.push(at(x, z), at(x, z + k), at(x + k, z), at(x + k, z), at(x, z + k), at(x + k, z + k));
+  for (let z = 0; z < N; z += 2) for (let x = 0; x < N; x += 2) {
+    if (Math.hypot(x + 1 - N / 2, z + 1 - N / 2) > 94) continue;
+    if (!near(x, z)) { quad(x, z, 2); continue; }
+    for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) quad(x + a, z + b, 1);
+    if (!near(x - 2, z)) seam[at(x, z + 1) * 2 + 1] = .5; if (!near(x + 2, z)) seam[at(x + 2, z + 1) * 2 + 1] = .5;
+    if (!near(x, z - 2)) seam[at(x + 1, z) * 2] = .5; if (!near(x, z + 2)) seam[at(x + 1, z + 2) * 2] = .5; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('seam', new THREE.BufferAttribute(seam, 2)); g.setIndex(idx); return g;
+}
+/* Fields of small instances (blades, strokes on the water, water plants) are laid all round the walker, but only those in front are
+   handed to the graphics card. The choice is renewed when the look turns by a few degrees. */
+const fields = [];
+function field(g, cells, size, far) { // cells: list of tuples; size(cell): width and depth of its cell in metres
+  const list = cells.map((c) => { const [w, d] = size(c), x = (c[0] + .5) * w, z = (c[1] + .5) * d; return [c, x, z, Math.hypot(x, z), Math.hypot(w, d)]; }).filter((c) => c[3] < far(c[0]) + c[4]);
+  const n = cells[0].length, a = new THREE.InstancedBufferAttribute(new Float32Array(list.length * n), n); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute('cell', a); g.instanceCount = 0; fields.push({ g, a, n, list, seen: null, wide: 0 });
+}
+function inFront() {
+  const yaw = camera.rotation.y, wide = Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect) + .3;
+  for (const f of fields) {
+    if (f.seen !== null && Math.abs(Math.atan2(Math.sin(yaw - f.seen), Math.cos(yaw - f.seen))) < .16 && f.wide === wide) continue;
+    f.seen = yaw; f.wide = wide; const fx = -Math.sin(yaw), fz = -Math.cos(yaw), edge = Math.cos(Math.min(3.1, wide)), to = f.a.array; let k = 0;
+    // a step back of 2.5 m, so that what stands beside the walker or leans into the picture is there too
+    for (const [c, x, z] of f.list) { const X = x + fx * 2.5, Z = z + fz * 2.5; if (X * fx + Z * fz < edge * Math.hypot(X, Z)) continue; for (let i = 0; i < f.n; i++) to[k++] = c[i]; }
+    f.g.instanceCount = k / f.n; f.a.clearUpdateRanges(); f.a.addUpdateRange(0, k); f.a.needsUpdate = true;
+  }
+}
 
 /* The black version: one picture, in black ink on nothing. What it does it learned from Shahar's own prints:
    1 the stroke      no ruled hatching. A tone is made of single strokes that begin, swell and run out. On things they are the strokes
@@ -259,7 +294,7 @@ float lane(vec2 p,float e,float r,float tone,float big){  // strokes of one size
   float body=pow(max(0.,f/.22),.7); body=min(1.,body)*pow(max(0.,1.-f),.55);              // a full head and a thin tail
   float w=step(k,.25+tone*1.5)*body*(.12+tone*(.62+.5*k))*big; return clamp((w-abs(p.y-id-.5))*e/r+.5,0.,1.)*smoothstep(0.,.05,w); }
 float strokes(vec2 p,float tone,float P){                 // tone 0..1; the strokes keep their size on the page by growing in and out of each other
-  float r=max(1e-6,length(vec2(dFdx(p.y),dFdy(p.y)))), l=log2(r*P*px), f=fract(l), e=exp2(floor(l));
+  float r=max(1e-6,length(vec2(dFdx(p.y),dFdy(p.y)))*mix(1.35,1.,step(1.95,px))), l=log2(r/mix(1.35,1.,step(1.95,px))*P*px), f=fract(l), e=exp2(floor(l));
   return max(lane(p,e,r,tone,min(1.,1.5*(1.-f))),lane(p,e*2.,r,tone,min(1.,1.5*f))); }`;
 const GLSL_FLOOR = `uniform vec2 sun;
 vec2 lie(vec2 p){ return vec2(p.x,p.y+1.2*height(p)+.9*sin(p.x*.21)); }
@@ -282,13 +317,23 @@ const most = { ...over, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFac
 const GLSL_PLANES = `float dim_(vec2 p,vec2 g,float h){ float a=-dot(g,vec2(.97,.24))/max(.02,length(g))+.7*(vn(p*.42+3.)-.5)+.16*(vn(p*1.6)-.5), top=smoothstep(-.3,2.6,h), pale=zone(phase(p),2.);
   float lit=mix(.03,.32,top*top)+.2*(vn(p*vec2(.7,.9))-.5), dark=mix(.88,.68,smoothstep(.1,1.,-a))+.1*(vn(p*.8)-.5), thrown=.8*smoothstep(-.1,1.1,shaded(p)+.5*(vn(p*vec2(.35,.6))-.5));
   dark=mix(dark,.2+.44*smoothstep(.48,.78,vn(p*vec2(.32,.5)+7.)),pale); thrown*=1.-.65*pale; float o=max(mix(dark,max(.02,lit),step(0.,a)),thrown); return ${BW ? 'mix(o,.16+.5*smoothstep(.35,.75,vn(p*vec2(.3,.45)+31.)),zone(phase(p),3.))' : 'o'}; }`;
-const FIELD = 92, relief = new THREE.WebGLRenderTarget(368, 368, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
-const reliefScene = new THREE.Scene(), reliefAt = { value: new THREE.Vector2(1e9, 0) };
+const FIELD = 92, STRIPS = 12, reliefs = [0, 1].map(() => new THREE.WebGLRenderTarget(368, 368, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false }));
+// two maps: the land is drawn from one, while the other is made for the next stretch of the walk, a strip in every frame
+const reliefScene = new THREE.Scene(), reliefAt = { value: new THREE.Vector2(1e9, 0) }, relief = { value: reliefs[0].texture }, nextAt = { value: new THREE.Vector2() };
+let strip = -1;
+function renewRelief(x, z) {
+  const now = Math.max(Math.abs(x - reliefAt.value.x), Math.abs(z - reliefAt.value.y)) > 4; // far off: all of it at once
+  if (now || (strip < 0 && (x !== reliefAt.value.x || z !== reliefAt.value.y))) { nextAt.value.set(x, z); strip = 0; }
+  if (strip < 0) return;
+  const back = reliefs[0].texture === relief.value ? reliefs[1] : reliefs[0], H = back.height, a = now ? 0 : Math.round(H * strip / STRIPS), b = now ? H : Math.round(H * (strip + 1) / STRIPS);
+  back.scissorTest = true; back.scissor.set(0, a, back.width, b - a); renderer.setRenderTarget(back); renderer.render(reliefScene, pressCam);
+  if (now || ++strip === STRIPS) { relief.value = back.texture; reliefAt.value.copy(nextAt.value); strip = -1; }
+}
 const GLSL_DOWN = `uniform sampler2D relief; uniform vec2 at;
 vec4 land(vec2 p){ return texture(relief,(p-at)/${FIELD.toFixed(1)}+.5); }
 vec2 downs(vec2 p,float e,float big,float r){             // bundles of strokes laid along the slope at their middle, one full and two thin beside it
-  vec2 i=floor(p/e), c=vec2(0.);                          // x: black strokes, y: white strokes cut out of the black
-  for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){ vec2 j=i+vec2(x,y); float h=h21(j+e*7.), k=h21(j.yx*1.7+e*3.+5.); vec2 m=(j+.5+.7*(vec2(h,k)-.5))*e, o=(p-m)/e; if(dot(o,o)>3.2) continue;
+  vec4 here=land(p); vec2 i=floor(p/e), c=vec2(0.), side=length(here.xy)>.1?vec2(-here.y,here.x)/length(here.xy):vec2(0.);                          // x: black strokes, y: white strokes cut out of the black
+  for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){ vec2 j=i+vec2(x,y); float h=h21(j+e*7.), k=h21(j.yx*1.7+e*3.+5.); vec2 m=(j+.5+.7*(vec2(h,k)-.5))*e, o=(p-m)/e; if(dot(o,o)>3.2||abs(dot(o,side))>1.15) continue;
     vec4 l=land(m); float g=length(l.xy), t=l.w, white=step(.5,t), full=white>.5?mix(.5,.1,smoothstep(.5,.8,t)):t*1.5; if(g<.16+.16*h||k>.25+1.5*full||(white>.5&&h<.35)) continue;
     vec2 d=l.xy/g; float s=dot(o,d), a=dot(o,vec2(-d.y,d.x))+.16*sin(s*1.7+h*6.)+.05*s*s*(h-.5), n=clamp(floor(a*3.2+.5),-1.,1.), z=h21(j+n*13.+e);
     s=(s+n*(z-.5)*.7)/(n==0.?1.6:1.15); if(abs(s)>=1.) continue;
@@ -296,7 +341,7 @@ vec2 downs(vec2 p,float e,float big,float r){             // bundles of strokes 
     c=max(c,v*vec2(1.-white,white)); }
   return c; }`;
 function bakeRelief() {
-  reliefScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false, uniforms: { ...shared, at: reliefAt, sun: { value: SUN } },
+  reliefScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false, uniforms: { ...shared, at: nextAt, sun: { value: SUN } },
     vertexShader: 'varying vec2 v; void main(){ v=position.xy*.5; gl_Position=vec4(position.xy,0.,1.); }',
     fragmentShader: `${GLSL_LAND}${GLSL_STROKE}${GLSL_FLOOR}${GLSL_PLANES} uniform vec2 at; varying vec2 v; void main(){ vec2 p=at+v*${FIELD.toFixed(1)}, e=vec2(.25,0.); vec2 g=vec2(height(p-e)-height(p+e),height(p-e.yx)-height(p+e.yx))*2.;
       float h=height(p); gl_FragColor=vec4(g,h,dim_(p,g,h)); }` })));
@@ -326,8 +371,8 @@ function current() {
   const NX = 76, NZ = 224, EX = .92, EZ = .3, pos = [], idx = [];
   for (let i = 0; i <= 6; i++) { pos.push(i / 6 - .5, -.5, 0, i / 6 - .5, .5, 0); if (i < 6) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
   const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
-  const c = new Float32Array(NX * NZ * 2); for (let z = 0, n = 0; z < NZ; z++) for (let x = 0; x < NX; x++) { c[n++] = x - NX / 2; c[n++] = z - NZ / 2; }
-  g.setAttribute('cell', new THREE.InstancedBufferAttribute(c, 2)); g.instanceCount = NX * NZ;
+  const c = []; for (let z = 0; z < NZ; z++) for (let x = 0; x < NX; x++) c.push([x - NX / 2, z - NZ / 2]);
+  field(g, c, () => [EX, EZ], () => 35);
   put(0, g, .5, { ...most, depthTest: true, uniforms: { ...shared, water: lake, strokes_: brush },
     vertexShader: `${GLSL_LAND}${GLSL_BEND}${GLSL_STROKE.slice(0, GLSL_STROKE.indexOf('float lane('))}${GLSL_WATER} attribute vec2 cell; varying vec2 t; varying float thin;
       float near_(vec2 p,float l){ vec4 b=band(bed(p)); return b.z*textureLod(water,b.xy/WS,l).r; }
@@ -348,35 +393,39 @@ function current() {
 const GLSL_TONGUES = `float tongue(vec2 p){ vec2 q=vec2(dot(p,vec2(.96,-.28)),dot(p,vec2(.28,.96))); q.y+=.35*sin(q.x*.5); return vn(q*vec2(.17,.62))*.66+vn(q*vec2(.42,1.35)+9.)*.34-.57; }`;
 function inkLand() {
   bakeRelief();
-  const m = new THREE.ShaderMaterial({ transparent: true, blending: THREE.NoBlending, uniforms: { ...shared, night, at: reliefAt, relief: { value: relief.texture }, water: lake, sun: { value: SUN } },
-    vertexShader: `${GLSL_LAND}${GLSL_BEND}${GLSL_FLOOR} uniform vec2 at; varying vec3 g; varying vec2 lit; void main(){ vec3 w=position; w.xz+=at; w.y=height(w.xz); g=w;
+  // Two layers, one over the other: the strokes of the rain slope, and all the rest. In one program together they take five times as long.
+  const layer = (rest) => new THREE.ShaderMaterial({ transparent: true, depthWrite: !rest, ...(rest ? { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } : { blending: THREE.NoBlending }), uniforms: { ...shared, night, at: reliefAt, relief, water: lake, sun: { value: SUN } },
+    vertexShader: `${GLSL_LAND}${GLSL_BEND}${GLSL_FLOOR} invariant gl_Position; uniform vec2 at; attribute vec2 seam; varying vec3 g; varying vec2 lit; void main(){ vec3 w=position; w.xz+=at; vec2 o=w.xz-eye.xz; w.xz=eye.xz+o*min(1.,44./max(.01,length(o)));
+      w.y=seam.x+seam.y>0.?.5*(height(w.xz-seam)+height(w.xz+seam)):height(w.xz); g=w;
       vec2 e=vec2(.2,0.); vec3 n=normalize(vec3(height(w.xz-e)-height(w.xz+e),.4,height(w.xz-e.yx)-height(w.xz+e.yx)));
       lit=vec2(dot(n,normalize(vec3(-sun.x,1./${LONG.toFixed(1)},-sun.y))),shaded(w.xz)); gl_Position=projectionMatrix*viewMatrix*vec4(bend(w),1.); }`,
-    fragmentShader: `${GLSL_LAND}${GLSL_STROKE}${GLSL_FLOOR}${GLSL_DOWN}${GLSL_LINE}${GLSL_WATER}${GLSL_BANDS}${GLSL_TONGUES} uniform float night; uniform vec3 eye; varying vec3 g; varying vec2 lit; void main(){ float d=distance(g.xz,eye.xz); if(d>44.) discard;
-      if(night>.5){ gl_FragColor=vec4(strokes(lie(g.xz),(.24-.17*smoothstep(.12,.4,length(land(g.xz).xy)))*smoothstep(.42,.7,vn(g.xz*vec2(.16,.42)+12.)),9.)); return; }      // at night: black ground with a few fine lines
+    fragmentShader: `${GLSL_LAND}${GLSL_STROKE}${GLSL_FLOOR}${GLSL_DOWN}${GLSL_LINE}${GLSL_WATER}${GLSL_BANDS}${GLSL_TONGUES} uniform float night; uniform vec3 eye; varying vec3 g; varying vec2 lit; void main(){ float d=distance(g.xz,eye.xz);
+      ${rest ? '' : 'if(night>.5){ gl_FragColor=vec4(strokes(lie(g.xz),(.24-.17*smoothstep(.12,.4,length(land(g.xz).xy)))*smoothstep(.42,.7,vn(g.xz*vec2(.16,.42)+12.)),9.)); return; }'}      // at night: black ground with a few fine lines
       float s=pool(g.xz)+.02*rough(g.xz*vec2(.7,1.1))-.6*smoothstep(30.,43.,d), patchy=smoothstep(.3,.75,vn(g.xz*vec2(.11,.23))*.7+vn(g.xz*vec2(.4,.9))*.3);
       float t=mix(-.12,.2,patchy)+.22*smoothstep(.4,.0,lit.x)+.2*smoothstep(16.,40.,d);
-      float slope_=zone(phase(g.xz),2.), wood=zone(phase(g.xz),0.);
+      float slope_=zone(phase(g.xz),2.), wood=zone(phase(g.xz),0.), keep=1.;
       float dim=.66*smoothstep(-.1,1.3,lit.y+.5*(vn(g.xz*vec2(.35,.6))-.5)), c=0.;
       float steep=smoothstep(.16,.34,length(land(g.xz).xy)+.12*(vn(g.xz*1.3)-.5));      // level ground lies, hillsides fall
       steep*=mix(1.,smoothstep(10.,17.,d),1.-slope_);      // close by, the forest floor is tongues of shade; further off its hills are hills
-      if(steep<1.&&slope_>0.) c=max(strokes(lie(g.xz),max(0.,t)*(1.-steep)*slope_,9.)*step(.01,t),strokes(fall(g.xz),dim*(1.-steep)*slope_,11.)*step(.02,dim*(1.-steep)));
-      if(steep>0.){ // a hillside: black strokes in the light; in the shade they close into a mass, and white strokes are cut into it
-        float r=max(.0014*d/px,.5*min(length(dFdx(g.xz)),length(dFdy(g.xz)))+.0001), l=log2(max(.6,d)*.05), f=fract(l), e=exp2(floor(l)), T=land(g.xz).w*steep-.5+.16*(vn(g.xz*vec2(3.,3.)/max(.3,d*.08))-.5);
-        vec2 k=max(downs(g.xz,e,min(1.,1.5*(1.-f)),r),downs(g.xz,e*2.,min(1.,1.5*f),r)); c=max(max(c,k.x),clamp(T/max(fwidth(T),1e-4)+.5,0.,1.))*(1.-k.y);
+      ${rest ? '' : `if(steep<1.&&slope_>0.) c=max(strokes(lie(g.xz),max(0.,t)*(1.-steep)*slope_,9.)*step(.01,t),strokes(fall(g.xz),dim*(1.-steep)*slope_,11.)*step(.02,dim*(1.-steep)));
+      gl_FragColor=vec4(c); }`}
+${!rest ? '' : `      if(steep>0.){ // a hillside: black strokes in the light; in the shade they close into a mass, and white strokes are cut into it
+        float r=max(.0014*d/px,mix(.85,.5,step(1.95,px))*min(length(dFdx(g.xz)),length(dFdy(g.xz)))+.0001), l=log2(max(.6,d)*.05), f=fract(l), e=exp2(floor(l)), T=land(g.xz).w*steep-.5+.16*(vn(g.xz*vec2(3.,3.)/max(.3,d*.08))-.5);
+        vec2 k=max(downs(g.xz,e,min(1.,1.5*(1.-f)),r),downs(g.xz,e*2.,min(1.,1.5*f),r)); c=max(max(c,k.x),clamp(T/max(fwidth(T),1e-4)+.5,0.,1.))*(1.-k.y); keep=1.-k.y;
         // the ridge against the sky: one heavy stroke, full at the top and running out on the way down
         vec4 m=land(g.xz); vec2 o=g.xz-eye.xz; vec3 v=vec3(o.x,g.y+min(dot(o,o),1200.)*.0019-eye.y,o.y); float nv=-dot(normalize(vec3(m.x-.0038*o.x,1.,m.y-.0038*o.y)),normalize(v));
         float w=px*4.5*smoothstep(.3,2.6,m.z)*(.55+.9*vn(vec2(dot(g.xz,vec2(1.,.6))*.9,3.)))*smoothstep(5.,9.,d); c=max(c,clamp(w-nv/max(fwidth(nv),1e-5)+.5,0.,1.)*step(.05,w)); }
       if(wood>0.){ float m=tongue(g.xz)+.3*(land(g.xz).w-.3)-.5*(1.-wood)-.8*steep; c=max(c,clamp(m/max(fwidth(m),1e-5)+.5,0.,1.)); }
-      float wet=clamp(s/max(fwidth(s),1e-5)+.5,0.,1.); c*=1.-wet; if(wet>0.) c=max(c,wet*rings(g.xz,pool(g.xz)*38.,d)*step(d,43.)); gl_FragColor=vec4(c); }` });
-  const mesh = new THREE.Mesh(land, m); mesh.frustumCulled = false; mesh.renderOrder = 0; sheets[0].add(mesh); lands.push(mesh);
+      float wet=clamp(s/max(fwidth(s),1e-5)+.5,0.,1.); c*=1.-wet; keep*=1.-wet; if(wet>0.) c=max(c,wet*rings(g.xz,pool(g.xz)*38.,d)*step(d,43.)); gl_FragColor=vec4(vec3(c),1.-keep*(1.-c)); }`}` });
+  const G = fineLand();
+  for (const rest of [false, true]) { const mesh = new THREE.Mesh(G, layer(rest)); mesh.frustumCulled = false; mesh.renderOrder = rest ? .05 : 0; sheets[0].add(mesh); if (rest) dayOnly.push(mesh); }
 }
 function inkBuild(n, map) {
   const u = { ...shared, map: { value: map }, size: { value: new THREE.Vector2(map.image.width, map.image.height) }, sun: { value: SUN }, night }, s = n % 3;
   const INK = ['-3.6', '1.', '-1.6'][s];                   // palest, darkest, middle ink of the print: how full its strokes are
-  if (air[n].length) put(0, G.air[n] = inst(far, air[n].length), -1, { ...most, depthTest: false, uniforms: u,
+  if (air[n].length) put(0, G.air[n] = inst(far, air[n].length), .1, { ...most, depthTest: true, uniforms: u,
     vertexShader: `${ATTR} uniform vec3 eye; void main(){ ${UV} float th=iA.w+(uv.x-.5)*iF.z/iA.x; float y=iA.y+uv.y*iF.w;
-      gl_Position=projectionMatrix*viewMatrix*vec4(eye.x+sin(th)*iA.x,eye.y+y,eye.z+cos(th)*iA.x,1.); }`,
+      gl_Position=projectionMatrix*viewMatrix*vec4(eye.x+sin(th)*iA.x,eye.y+y,eye.z+cos(th)*iA.x,1.); gl_Position.z=gl_Position.w*.99999; }`,
     fragmentShader: `${GLSL_STROKE}${GLSL_DRAWN} void main(){ float c=drawn(k.y>3.5?${['-1.', '4.', '1.4'][s]}:${INK},texel()); if(c<.01) discard; gl_FragColor=vec4(c); }` });      // far hills are printed fuller
   if (flat[n].length) put(0, G.flat[n] = inst(carpet, flat[n].length), 1, { ...most, uniforms: u,
     vertexShader: `${GLSL_LAND}${GLSL_BEND}${ATTR} varying vec3 g; varying vec2 e; void main(){ ${UV} e=uv; float c=cos(iA.w),k=sin(iA.w); vec2 l=(uv-.5)*iF.zw, p=iA.xz+vec2(c*l.x-k*l.y,k*l.x+c*l.y); g=vec3(p,iA.y);
@@ -419,9 +468,8 @@ function blades() {
   const N = 108, LV = 5, B = 5, pos = [], idx = [];
   for (let b = 0; b < B; b++) for (let i = 0; i <= 5; i++) { for (const e of [-1, 1]) pos.push(e, i / 5, b); if (i < 5) { const k = b * 12 + i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
   const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
-  const c = new Float32Array(N * N * LV * 3); let n = 0;
-  for (let l = 0; l < LV; l++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) c.set([x - N / 2, y - N / 2, .11 * 2 ** l], 3 * n++);
-  g.setAttribute('cell', new THREE.InstancedBufferAttribute(c, 3)); g.instanceCount = n;
+  const c = []; for (let l = 0; l < LV; l++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) c.push([x - N / 2, y - N / 2, .11 * 2 ** l]);
+  field(g, c, (k) => [k[2], k[2]], (k) => Math.min(34, 52 * k[2]));
   dayOnly.push(put(0, g, 5, { ...most, depthTest: true, uniforms: { ...shared, calm: { value: calm ? 0 : 1 } },
     vertexShader: `${GLSL_LAND}${GLSL_BEND}${GLSL_STROKE.slice(0, GLSL_STROKE.indexOf('float lane('))}${GLSL_TONGUES}${GLSL_WIND} uniform float calm; attribute vec3 cell; void main(){ float e=cell.z; vec2 j=floor(eye.xz/e)+cell.xy, h=vec2(h21(j+e*31.),h21(j.yx*1.3+e*17.+5.)), p=(j+h)*e;
       vec2 to=p-eye.xz; float d=length(to), o=log2(max(d,2.)/(26.*e)), big=min(1.,1.7*(1.-abs(o))); gl_Position=vec4(2.,2.,2.,1.); if(big<=.02||d>34.||d<.5) return;
@@ -440,8 +488,8 @@ function blades() {
 const depth = { value: 0 }, lake = { value: null };
 function rain() {
   const g = new THREE.CylinderGeometry(60, 60, 60, 96, 1, true);
-  put(0, g, -1, { ...most, depthTest: false, uniforms: { ...shared, depth, fall_: { value: calm ? 0 : 1 } },
-    vertexShader: 'uniform vec3 eye; varying vec3 v; void main(){ v=position; gl_Position=projectionMatrix*viewMatrix*vec4(eye+position,1.); }',
+  put(0, g, .1, { ...most, depthTest: true, uniforms: { ...shared, depth, fall_: { value: calm ? 0 : 1 } },
+    vertexShader: 'uniform vec3 eye; varying vec3 v; void main(){ v=position; gl_Position=projectionMatrix*viewMatrix*vec4(eye+position,1.); gl_Position.z=gl_Position.w*.99999; }',
     fragmentShader: `${GLSL_STROKE} uniform float depth,time,fall_; varying vec3 v; void main(){ float a=atan(v.x,v.z), up=v.y/60.; if(depth<=0.||up<-.3||up>.95) discard; const float LEAN=.3; vec2 q=vec2((a-up*tan(LEAN))/6.2831853*300.,up/.033); float c=0.;
       float px_=fwidth(up); for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++){ float col=floor(q.x)+float(x), id=mod(col,300.), go=.5*mod(col,2.)+time*fall_*(4.4+2.*h21(vec2(id,71.))); vec2 i=vec2(col,floor(q.y+go)+float(y)), j=vec2(id,mod(i.y,4096.)); float h=h21(j+2.), k=h21(j.yx*1.3+11.);
         vec2 m=vec2(i.x+.5+.85*(h-.5),i.y+.5-go+.75*(k-.5)), o=(q-m)*vec2(.0209,.033); o.x+=o.y*tan(LEAN); if(dot(o,o)>.0004) continue;      // too far to be touched by this dash
@@ -457,8 +505,8 @@ function rain() {
 const heaven = { value: null }, weeds = { value: null };
 function nightSky() {
   const g = new THREE.SphereGeometry(60, 48, 24);
-  const m = put(0, g, -1, { ...most, depthTest: false, uniforms: { ...shared, heaven, fly_: { value: calm ? 0 : 1 } },
-    vertexShader: 'uniform vec3 eye; varying vec3 v; void main(){ v=position; gl_Position=projectionMatrix*viewMatrix*vec4(eye+position,1.); }',
+  const m = put(0, g, .1, { ...most, depthTest: true, uniforms: { ...shared, heaven, fly_: { value: calm ? 0 : 1 } },
+    vertexShader: 'uniform vec3 eye; varying vec3 v; void main(){ v=position; gl_Position=projectionMatrix*viewMatrix*vec4(eye+position,1.); gl_Position.z=gl_Position.w*.99999; }',
     fragmentShader: `${GLSL_STROKE}${GLSL_LINE} uniform sampler2D heaven; uniform float time,fly_; varying vec3 v;
       const vec4 RECT[4]=vec4[4](vec4(1430.,8.,552.,608.),vec4(1430.,640.,355.,360.),vec4(1800.,640.,232.,248.),vec4(1430.,1020.,329.,340.));
       const vec4 BODY[8]=vec4[8](vec4(-.8,.5,.25,0.),vec4(.62,.52,.14,1.),vec4(1.12,.36,.085,2.),vec4(-1.35,.27,.11,3.),vec4(1.95,.45,.21,0.),vec4(-2.1,.5,.13,1.),vec4(2.7,.26,.08,3.),vec4(-1.72,.3,.08,2.));
@@ -487,9 +535,8 @@ function reeds() {
   const N = 92, E = .56, pos = [], idx = [], cells = [];
   for (let i = 0; i <= 14; i++) { pos.push(-.5, i / 14, 0, .5, i / 14, 0); if (i < 14) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } }
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) cells.push([x - N / 2, y - N / 2]);
-  cells.sort((a, b) => Math.hypot(...b) - Math.hypot(...a));                      // far ones first, so that near ones stand clear in front of them
   const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
-  g.setAttribute('cell', new THREE.InstancedBufferAttribute(new Float32Array(cells.flat()), 2)); g.instanceCount = cells.length;
+  field(g, cells, () => [E, E], () => 25);
   const vert = (mirror) => `${GLSL_LAND}${GLSL_BEND}${GLSL_STROKE.slice(0, GLSL_STROKE.indexOf('float lane('))}${GLSL_WIND} uniform float calm; attribute vec2 cell; varying vec2 t; varying vec2 g; varying float up; void main(){ t=vec2(0.); g=vec2(0.); up=0.; gl_Position=vec4(2.,2.,2.,1.);
       vec2 j=floor(eye.xz/${E})+cell, h=vec2(h21(j+7.),h21(j.yx*1.3+19.)), p=(j+h)*${E}, to=p-eye.xz; float d=length(to); if(d>25.||d<.45) return; if((viewMatrix*vec4(p.x,eye.y-1.,p.y,1.)).z>.6) return;
       float s=pool(p)*38.; if(s<-1.5||s>9.) return; float patch_=vn(p*vec2(.19,.27)+80.)*.7+vn(p*vec2(.6,.8)+5.)*.3, bank=smoothstep(-1.5,-.3,s)*smoothstep(2.6,.6,s);
@@ -642,39 +689,38 @@ function arrange() {
         const j = n++ * 4; A.iA.array.set([o.R, o.y, 0, o.a + (calm ? 0 : shared.time.value * o.drift)], j); A.iF.array.set([0, 0, o.w, o.h], j); A.iUV.array.set(o.uv, j); A.iC.array.set([wear, o.flip, ...hand(o, i)], j); }
       flush(G.air[i], n); }
   }
-  const ax = Math.round(cx * 2) / 2, az = Math.round(cz * 2) / 2, moved = BW && (reliefAt.value.x !== ax || reliefAt.value.y !== az);
-  for (const m of lands) m.material.uniforms.at.value.set(ax, az);
-  if (moved) { renderer.setRenderTarget(relief); renderer.render(reliefScene, pressCam); }
+  const snap = BW ? 2 : .5, ax = Math.round(cx / snap) * snap, az = Math.round(cz / snap) * snap;
+  if (BW) renewRelief(ax, az); else for (const m of lands) m.material.uniforms.at.value.set(ax, az);
 }
 
 // ------------------------------------------------------------------ frame
-const LEAST = Math.min(devicePixelRatio, 1.7);            // black version: never coarser than this, or the strokes break into steps
-let ratio = BW ? devicePixelRatio : Math.min(1.6, devicePixelRatio), pace = 1 / 60, since = 0, last = 0;
+const LEAST = Math.min(devicePixelRatio, 1.4);            // black version: never coarser than this, or the thin strokes are lost
+let ratio = BW ? Math.min(1.5, devicePixelRatio) : Math.min(1.6, devicePixelRatio), pace = 1 / 60, since = 0, last = 0, even = 1 / 60;
 function resize() {
-  renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false);
+  renderer.setPixelRatio(BW ? Math.min(2, devicePixelRatio) : ratio); renderer.setSize(innerWidth, innerHeight, false); crisp.value = ratio < Math.min(2, devicePixelRatio) ? 1.28 : 1;
   screens.forEach((s) => s.setSize(Math.round(innerWidth * ratio), Math.round(innerHeight * ratio)));
   shared.px.value = ratio;
   camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
 function draw() {
-  shared.eye.value.copy(camera.position); arrange(); renderer.setClearColor(0, 0);
+  shared.eye.value.copy(camera.position); arrange(); inFront(); renderer.setClearColor(0, 0);
   screens.forEach((s, i) => { renderer.setRenderTarget(s); renderer.clear(); renderer.render(sheets[i], camera); });
   renderer.setRenderTarget(null); renderer.render(press, pressCam);
 }
 function frame(t) {
-  const raw = (t - last) / 1000; last = t; shared.time.value += Math.min(.12, raw);
+  const raw = (t - last) / 1000; last = t; even += (Math.min(.12, raw) - even) * (BW ? .15 : 1); shared.time.value += even; // steps of an even length, though the frames are not
   // a slower machine gets a coarser screen rather than a jerky walk
   if (raw < .1) { pace += (raw - pace) * .05; since += raw; }
-  if (since > 1.5 && pace > .024 && ratio > (BW ? LEAST : .9)) { ratio = Math.max(BW ? LEAST : .9, ratio * .85); since = 0; resize(); }
-  step(Math.min(.12, raw)); draw(); requestAnimationFrame(frame);
+  if (since > 1.5 && pace > (BW ? .034 : .024) && ratio > (BW ? LEAST : .9)) { ratio = Math.max(BW ? LEAST : .9, ratio * .85); since = 0; resize(); }
+  step(even); draw(); requestAnimationFrame(frame);
 }
 const maps = BW ? VECTORS.map(plate) : await Promise.all([texA, texB, texC, texA2, texB2, texC2, texGround].map(texture));
 if (BRUSH && !BW) ground(maps[6]);
 if (BW) { lake.value = maps[6]; brush.value = maps[7]; weeds.value = maps[8]; heaven.value = maps[9]; }
 maps.slice(0, 6).forEach((m, i) => (BW ? inkBuild : build)(i, m)); resize(); step(0); if (BW) { // the night is drawn once before the page opens, so that the cut into it does not stop the walk
-  shared.eye.value.copy(camera.position); arrange(); night.value = 1; skyAtNight.visible = true; renderer.setRenderTarget(screens[0]); renderer.render(sheets[0], camera);
+  shared.eye.value.copy(camera.position); arrange(); inFront(); night.value = 1; skyAtNight.visible = true; renderer.setRenderTarget(screens[0]); renderer.render(sheets[0], camera);
   renderer.setRenderTarget(null); renderer.render(press, pressCam); night.value = 0; draw(); renderer.getContext().finish(); }
 document.body.classList.add('ready');
-window.forest = { night, me, mouse, dot, step, draw, renderer, shared, phase, height, sheets };
+window.forest = { get strip() { return strip; }, night, me, mouse, dot, step, draw, renderer, shared, phase, height, sheets };
 requestAnimationFrame((t) => { last = t; frame(t); });
