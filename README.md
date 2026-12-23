@@ -15,7 +15,7 @@ An endless walk through drawings by Shahar London, in black ink and nothing else
 
 ### 1. Photographs
 
-It starts outdoors, with three places that Shahar photographed: a birch forest, a lake under mountains, and a mossy slope.
+It starts outdoors, with three places that Shahar photographed: a birch forest, a lake under mountains, and a mossy slope with mushrooms.
 
 ### 2. Ink, by hand
 
