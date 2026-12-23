@@ -561,7 +561,7 @@ addEventListener('keydown', (e) => { if (!e.metaKey && !e.ctrlKey && /^(Arrow|Ke
 addEventListener('keyup', (e) => keys.delete(e.code));
 const key = (...c) => (c.some((k) => keys.has(k)) ? 1 : 0);
 
-/* The red dot is the cursor, and the only colour: one round touch of the brush, not quite even (20 across, its middle at 0,0). It
+/* The white dot is the cursor, white everywhere: one round touch of the brush, not quite even (20 across, its middle at 0,0). It
    glides after the hand, and the view follows it. */
 const DOT = 'M-1 -10Q5 -10.4 8.2 -6Q11 -2 9.6 3Q8 8.6 2.6 9.8Q-3.4 10.8 -7.4 6.8Q-11 2.6 -9.6 -3Q-7.6 -9.4 -1 -10Z';
 const dot = { x: 0, y: -.12, path: null };
